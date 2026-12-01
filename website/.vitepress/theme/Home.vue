@@ -5,6 +5,7 @@ import { useData, withBase } from 'vitepress';
 const REPO = 'https://github.com/craft-lover-lab/craftlover-grbl';
 const DOWNLOAD = `${REPO}/releases/latest/download/CraftLover-GRBL-Setup.exe`;
 const KOFI = 'https://ko-fi.com/caftloverlab';
+const FILES = 'https://craftlover.shop/shop/?category=laser&utm_source=clgrbl&utm_medium=referral&utm_campaign=home_files';
 
 const { lang } = useData();
 
@@ -49,6 +50,9 @@ const T = {
       ['Machine', 'Jog, framing with a visible beam, rotary for cups, macros, live overrides'],
       ['Everyday', 'Undo history, auto-save, recent projects, English, Tiếng Việt, Español, Deutsch'],
     ],
+    filesTitle: 'Need something to cut?',
+    filesText: 'CraftLover GRBL comes from Craft Lover, a small shop that sells laser cut file bundles and our own new designs.',
+    filesBtn: 'Browse laser files',
     supportTitle: 'Free, and it stays free',
     supportText: 'CraftLover GRBL is built in a small workshop that cuts and engraves every day. If it saves you time, a coffee helps keep it going.',
     kofi: 'Buy me a coffee on Ko-fi',
@@ -94,6 +98,9 @@ const T = {
       ['Điều khiển máy', 'Di chuyển, chạy khung bằng tia mờ, rotary khắc cốc, macro, chỉnh tốc độ khi đang chạy'],
       ['Hằng ngày', 'Hoàn tác, tự lưu, dự án gần đây, English, Tiếng Việt, Español, Deutsch'],
     ],
+    filesTitle: 'Cần file để cắt?',
+    filesText: 'CraftLover GRBL do Craft Lover làm, một cửa hàng nhỏ bán các bộ file cắt laser và mẫu mới do chúng tôi tự thiết kế.',
+    filesBtn: 'Xem file laser',
     supportTitle: 'Miễn phí, và sẽ luôn miễn phí',
     supportText: 'CraftLover GRBL được làm trong một xưởng nhỏ ngày nào cũng cắt và khắc. Nếu app giúp bạn tiết kiệm thời gian, một ly cà phê sẽ giúp dự án đi tiếp.',
     kofi: 'Mời một ly cà phê trên Ko-fi',
@@ -229,6 +236,17 @@ const gcode = [
           <dd>{{ m[1] }}</dd>
         </div>
       </dl>
+    </section>
+
+    <!-- Laser files from the Craft Lover shop -->
+    <section class="wrap support">
+      <div>
+        <h2>{{ t.filesTitle }}</h2>
+        <p>{{ t.filesText }}</p>
+      </div>
+      <div class="cta">
+        <a class="btn go" :href="FILES" target="_blank" rel="noopener">{{ t.filesBtn }}</a>
+      </div>
     </section>
 
     <!-- Support -->

@@ -2,6 +2,7 @@ import { defineConfig } from 'vitepress';
 
 const REPO = 'https://github.com/craft-lover-lab/craftlover-grbl';
 const KOFI = 'https://ko-fi.com/caftloverlab';
+const FILES = 'https://craftlover.shop/shop/?category=laser&utm_source=clgrbl&utm_medium=referral&utm_campaign=nav_files';
 
 export default defineConfig({
   title: 'CraftLover GRBL',
@@ -30,6 +31,7 @@ export default defineConfig({
           { text: 'Guide', link: '/guide/' },
           { text: 'Machines', link: '/guide/machines' },
           { text: 'Download', link: `${REPO}/releases/latest/download/CraftLover-GRBL-Setup.exe` },
+          { text: 'Laser files', link: FILES },
           { text: 'Support ☕', link: KOFI },
         ],
         sidebar: {
@@ -85,6 +87,7 @@ export default defineConfig({
           { text: 'Hướng dẫn', link: '/vi/guide/' },
           { text: 'Máy hỗ trợ', link: '/vi/guide/machines' },
           { text: 'Tải về', link: `${REPO}/releases/latest/download/CraftLover-GRBL-Setup.exe` },
+          { text: 'File laser', link: FILES },
           { text: 'Ủng hộ ☕', link: KOFI },
         ],
         sidebar: {
