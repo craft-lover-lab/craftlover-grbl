@@ -577,6 +577,38 @@ export function App() {
   const [returnOffer, setReturnOffer] = useState<Pt | null>(null);
   /** A job cut off by a lost connection: where it got to, so it can be continued after reconnecting */
   const [lostJob, setLostJob] = useState<{ acked: number; total: number } | null>(null);
+  /**
+   * A work origin (G54) saved in the controller by an earlier "Set origin here", found right after
+   * the controller started up. Without homing, machine zero restarts wherever the head stood at
+   * power-on, so the saved origin no longer matches and every position comes out shifted.
+   */
+  const [staleOrigin, setStaleOrigin] = useState<Pt | null>(null);
+  const originChecked = useRef(false);
+  useEffect(() => {
+    if (!g.connected) {
+      originChecked.current = false;
+      setStaleOrigin(null);
+      return;
+    }
+    // Only the first start-up after connecting: a later one (STOP) keeps the origin set this session
+    if (!g.boots || originChecked.current) return;
+    originChecked.current = true;
+    const id = setTimeout(async () => {
+      const w = { ...g.wco.current };
+      if (Math.abs(w.x) < 0.01 && Math.abs(w.y) < 0.01) return;
+      try {
+        const st = await window.laser.readSettings();
+        if (st['$22'] !== '1') setStaleOrigin(w);
+      } catch {
+        /* busy or no answer: say nothing */
+      }
+    }, 2500);
+    return () => clearTimeout(id);
+  }, [g.boots, g.connected]);
+  const clearOrigin = () => {
+    g.send('G10 L2 P1 X0 Y0');
+    setStaleOrigin(null);
+  };
   useEffect(() => {
     const p = g.progress;
     if (p?.state === 'aborted' && p.reason === 'stopped') setReturnOffer(jobStart.current);
@@ -2578,6 +2610,17 @@ export function App() {
         <button className="stop" onClick={() => window.laser.abort()} disabled={!g.connected}>
           ■ {g.stopping ? t('tb.stopping') : t('tb.stop')}
         </button>
+        {staleOrigin && !running && g.connected && Math.abs(g.wco.current.x - staleOrigin.x) < 0.01 && Math.abs(g.wco.current.y - staleOrigin.y) < 0.01 && (
+          <span className="return-offer" title={t('origin.staleTip', { x: staleOrigin.x.toFixed(1), y: staleOrigin.y.toFixed(1) })}>
+            <span className="muted">⚠ {t('origin.stale', { x: staleOrigin.x.toFixed(1), y: staleOrigin.y.toFixed(1) })}</span>
+            <button onClick={clearOrigin} disabled={g.stopping} title={t('origin.staleTip', { x: staleOrigin.x.toFixed(1), y: staleOrigin.y.toFixed(1) })}>
+              {t('origin.clear')}
+            </button>
+            <button className="tiny" onClick={() => setStaleOrigin(null)} title={t('stop.dismiss')}>
+              ✕
+            </button>
+          </span>
+        )}
         {lostJob && !returnOffer && !running && g.connected && (
           <span className="return-offer" title={t('lost.tip')}>
             <span className="muted">⚠ {t('lost.banner', { p: Math.round((lostJob.acked / Math.max(1, lostJob.total)) * 100) })}</span>

@@ -113,6 +113,8 @@ export function useGrbl() {
   const [log, setLog] = useState<string[]>([]);
   const [progress, setProgress] = useState<JobProgress | null>(null);
   const [version, setVersion] = useState('');
+  /** Counts controller start-ups (the "Grbl …" welcome line) */
+  const [boots, setBoots] = useState(0);
   /** A STOP is in progress (hold → reset → first status): commands are refused meanwhile */
   const [stopping, setStopping] = useState(false);
   const wco = useRef<Pt>({ x: 0, y: 0 });
@@ -128,6 +130,7 @@ export function useGrbl() {
       }
       if (/^Grbl|^GrblHAL/i.test(line)) {
         setVersion(line);
+        setBoots((n) => n + 1);
         // A restarted controller is back at 100 % until it reports otherwise
         setStatus((st) => ({ ...st, ov: undefined }));
       }
@@ -193,7 +196,7 @@ export function useGrbl() {
     [push],
   );
 
-  return { connected, status, log, progress, jobActive: isJobActive(progress), stopping, version, connect, disconnect, send, push, wco };
+  return { connected, status, log, progress, jobActive: isJobActive(progress), stopping, version, boots, connect, disconnect, send, push, wco };
 }
 
 /**
