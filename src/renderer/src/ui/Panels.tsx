@@ -48,7 +48,7 @@ export function ConnectionPanel({ g, machine, setMachine, locked }: { g: G; mach
             {t('conn.disconnect')}
           </button>
         ) : (
-          <button className="go" disabled={!port} onClick={() => g.connect(port, machine.baud).catch((e) => alert(t('conn.openFailed', { msg: errorText(e) })))}>
+          <button className="go" disabled={!port} onClick={() => g.connect(port, machine.baud).catch((e) => alert(portOpenError(errorText(e))))}>
             {t('conn.connect')}
           </button>
         )}
@@ -606,4 +606,16 @@ export function ItemPanel({
       <div className="muted">{t('item.total', { n: item.copies.cols * item.copies.rows })}</div>
     </section>
   );
+}
+
+/** The port could not be opened: the Windows error, and what to do about the common ones. */
+export function portOpenError(msg: string): string {
+  const base = t('conn.openFailed', { msg });
+  // 31 = the USB-serial chip of the machine stopped answering (it needs a restart)
+  if (/error code 31\b|GEN_FAILURE/i.test(msg)) return `${base}\n\n${t('conn.err31')}`;
+  // 5 = access denied: another program (LightBurn, LaserGRBL, a second window) holds the port
+  if (/Access denied|error code 5\b/i.test(msg)) return `${base}\n\n${t('conn.errBusy')}`;
+  // 2 = the port is gone (cable unplugged, machine off)
+  if (/File not found|cannot find|error code 2\b/i.test(msg)) return `${base}\n\n${t('conn.errGone')}`;
+  return base;
 }

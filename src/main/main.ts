@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, net, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, net, powerSaveBlocker, shell } from 'electron';
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GrblConnection } from './grbl';
@@ -7,6 +7,19 @@ import { epsToPdf, listFonts, readFont, type FontEntry } from './system';
 import { REPO, setupUpdater } from './updater';
 
 let win: BrowserWindow | null = null;
+
+/**
+ * While a machine is connected the computer must not go to sleep: sleep cuts the USB
+ * connection, and a job running at that moment is lost halfway.
+ */
+let sleepBlock: number | null = null;
+function keepAwake(on: boolean) {
+  if (on && sleepBlock === null) sleepBlock = powerSaveBlocker.start('prevent-app-suspension');
+  if (!on && sleepBlock !== null) {
+    powerSaveBlocker.stop(sleepBlock);
+    sleepBlock = null;
+  }
+}
 
 // LASER_PROFILE=<folder>: run with a separate settings profile (clean first-run state for tests/screenshots)
 if (process.env.LASER_PROFILE) app.setPath('userData', path.resolve(process.env.LASER_PROFILE));
@@ -18,7 +31,10 @@ const grbl = new GrblConnection(
   {
     onLine: (line) => win?.webContents.send('grbl:line', line),
     onProgress: (p) => win?.webContents.send('grbl:progress', p),
-    onClose: () => win?.webContents.send('grbl:closed'),
+    onClose: () => {
+      keepAwake(false);
+      win?.webContents.send('grbl:closed');
+    },
     onFire: (on) => win?.webContents.send('grbl:fire', { on }),
     onStopping: (on) => win?.webContents.send('grbl:stopping', { on }),
   },
@@ -83,8 +99,14 @@ function createWindow() {
 }
 
 ipcMain.handle('serial:list', () => listPorts());
-ipcMain.handle('serial:open', (_e, p: string, baud: number) => grbl.open(p, baud));
-ipcMain.handle('serial:close', () => grbl.close());
+ipcMain.handle('serial:open', async (_e, p: string, baud: number) => {
+  await grbl.open(p, baud);
+  keepAwake(true);
+});
+ipcMain.handle('serial:close', () => {
+  grbl.close();
+  keepAwake(false);
+});
 ipcMain.handle('grbl:send', (_e, lines: string[]) => grbl.send(lines));
 ipcMain.handle('grbl:realtime', (_e, b: number | string) => grbl.realtime(b));
 ipcMain.handle('grbl:run', (_e, lines: string[]) => grbl.runJob(lines));

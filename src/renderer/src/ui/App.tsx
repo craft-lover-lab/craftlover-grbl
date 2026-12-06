@@ -281,7 +281,7 @@ export function App() {
   const [positions, setPositions] = useStored<SavedPos[]>('savedPositions', []);
   /** Preview window: the G-code shown, where the head starts, and the line to open at */
   /** `file`: a G-code file opened to run (its name), not the current design */
-  const [previewDlg, setPreviewDlg] = useState<{ lines: string[]; start: Pt; initialLine?: number; file?: string } | null>(null);
+  const [previewDlg, setPreviewDlg] = useState<{ lines: string[]; start: Pt; initialLine?: number; file?: string; afterLoss?: boolean } | null>(null);
   /** The last G-code sent as a job (for "continue after STOP") */
   const lastRun = useRef<{ lines: string[]; start: Pt } | null>(null);
   // Phase-1 layout: side column tabs, dialogs, context menu
@@ -575,9 +575,13 @@ export function App() {
   const jobStart = useRef<Pt>({ x: 0, y: 0 });
   /** After STOP: where the "Return to start" button would take the head */
   const [returnOffer, setReturnOffer] = useState<Pt | null>(null);
+  /** A job cut off by a lost connection: where it got to, so it can be continued after reconnecting */
+  const [lostJob, setLostJob] = useState<{ acked: number; total: number } | null>(null);
   useEffect(() => {
     const p = g.progress;
     if (p?.state === 'aborted' && p.reason === 'stopped') setReturnOffer(jobStart.current);
+    if (p?.state === 'aborted' && p.reason === 'disconnected' && p.acked > 0) setLostJob({ acked: p.acked, total: p.total });
+    if (p?.state === 'running') setLostJob(null);
     if (p?.state === 'done') setJobCount(jobCount + 1);
     // A stopped or failed run ends the repeat
     if (p?.state === 'aborted' || p?.state === 'failed') {
@@ -2049,17 +2053,18 @@ export function App() {
   function openResume() {
     const r = lastRun.current;
     if (!r) return;
-    const acked = g.progress?.acked ?? 0;
-    setPreviewDlg({ lines: r.lines, start: r.start, initialLine: Math.max(0, acked - RESUME_BACKOFF) });
+    const acked = lostJob?.acked ?? g.progress?.acked ?? 0;
+    setPreviewDlg({ lines: r.lines, start: r.start, initialLine: Math.max(0, acked - RESUME_BACKOFF), afterLoss: !!lostJob });
   }
 
   /** "Start from here" in the preview window */
-  async function runFrom(lines: string[], start: Pt, from: number, total: number) {
+  async function runFrom(lines: string[], start: Pt, from: number, total: number, afterLoss = false) {
     try {
       const r = resumeGcode(lines, from, start);
       const ready = await machineReady('job', gcodeBounds(r.lines));
       if (!ready.ok) return;
-      const note = ready.unverified ? `\n\n${t('job.unverifiedTravel')}` : '';
+      // After a lost connection the controller has restarted: its position may no longer match the part
+      const note = (ready.unverified ? `\n\n${t('job.unverifiedTravel')}` : '') + (afterLoss ? `\n\n${t('lost.checkPosition')}` : '');
       if (!(await confirmRun(t('pv.runFromConfirm', { n: from + 1, total, x: r.from.x.toFixed(1), y: r.from.y.toFixed(1) }) + note))) return;
       setPreviewDlg(null);
       g.push(t('pv.resuming', { n: from + 1, total }));
@@ -2573,6 +2578,17 @@ export function App() {
         <button className="stop" onClick={() => window.laser.abort()} disabled={!g.connected}>
           ■ {g.stopping ? t('tb.stopping') : t('tb.stop')}
         </button>
+        {lostJob && !returnOffer && !running && g.connected && (
+          <span className="return-offer" title={t('lost.tip')}>
+            <span className="muted">⚠ {t('lost.banner', { p: Math.round((lostJob.acked / Math.max(1, lostJob.total)) * 100) })}</span>
+            <button onClick={openResume} disabled={g.stopping || !lastRun.current} title={t('lost.tip')}>
+              ⏭ {t('stop.resumeBtn')}
+            </button>
+            <button className="tiny" onClick={() => setLostJob(null)} title={t('stop.dismiss')}>
+              ✕
+            </button>
+          </span>
+        )}
         {returnOffer && !running && g.connected && (
           <span className="return-offer">
             <button onClick={returnToStart} disabled={g.stopping} title={t('stop.returnTip')}>
@@ -2855,7 +2871,7 @@ export function App() {
           canRun={canMove}
           file={previewDlg.file}
           onRunFile={previewDlg.file ? () => runFile(previewDlg.file!, previewDlg.lines) : undefined}
-          onRunFrom={(line, sim) => runFrom(previewDlg.lines, previewDlg.start, line, sim.lines.length)}
+          onRunFrom={(line, sim) => runFrom(previewDlg.lines, previewDlg.start, line, sim.lines.length, previewDlg.afterLoss)}
           onClose={() => setPreviewDlg(null)}
         />
       )}
