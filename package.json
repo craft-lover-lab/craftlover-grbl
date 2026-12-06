@@ -1,6 +1,6 @@
 {
   "name": "craftlover-grbl",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Free, open-source design & control software for GRBL 1.1 laser engravers and cutters",
   "license": "MIT",
   "repository": {
