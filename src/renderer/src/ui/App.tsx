@@ -5,7 +5,7 @@ import { activeItems, frameGcode, gcodeBounds, generateJob, insideBed, jobBounds
 import { resumeGcode } from '../core/gcodeSim';
 import { PreviewDialog } from './PreviewDialog';
 import { checkMachineTravel } from '../core/limits';
-import { jobTiming, progressPlan } from '../core/gcodeTime';
+import { executedTime, jobTiming, progressPlan, type ProgressPlan } from '../core/gcodeTime';
 import { importSvg } from '../io/svg';
 import { importPdf, importRaster } from '../io/image';
 import { layoutLine, placeOnPath, textToPaths, type TextAlign, type TextOnPathOptions } from '../io/text';
@@ -679,7 +679,7 @@ export function App() {
   }
 
   // ---------- Progress: time-weighted, with elapsed and remaining time ----------
-  const [plan, setPlan] = useState<{ cum: number[]; total: number } | null>(null);
+  const [plan, setPlan] = useState<ProgressPlan | null>(null);
   const jobClock = useRef({ start: 0, pausedAt: 0, pausedTotal: 0, end: 0 });
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -700,7 +700,15 @@ export function App() {
   }, [running]);
   const c = jobClock.current;
   const elapsedS = c.start ? ((c.end || c.pausedAt || Date.now()) - c.start - c.pausedTotal) / 1000 : 0;
-  const timing = plan && g.progress ? jobTiming(plan, g.progress.state === 'done' ? plan.cum.length - 1 : g.progress.acked, elapsedS) : null;
+  /** The queued line the head was on at the last status report (see executedTime) */
+  const execLine = useRef(0);
+  const timing = (() => {
+    if (!plan || !g.progress) return null;
+    if (g.progress.state === 'done') return jobTiming(plan, plan.cum.length - 1, elapsedS);
+    const ex = executedTime(plan, g.progress.acked, g.connected ? g.status.wpos : null, execLine.current);
+    execLine.current = ex.line;
+    return jobTiming(plan, g.progress.acked, elapsedS, ex.done);
+  })();
 
   const job = useMemo(() => {
     if (!showPreview || jobItems.length === 0) return null;
@@ -2065,6 +2073,7 @@ export function App() {
     await window.laser.realtime(OVR.feedReset);
     await window.laser.realtime(OVR.powerReset);
     setPlan(progressPlan(lines, machine.travelSpeed));
+    execLine.current = 0;
     jobStart.current = returnTo;
     jobClock.current = { start: Date.now(), pausedAt: 0, pausedTotal: 0, end: 0 };
     lastRun.current = { lines, start };
