@@ -149,3 +149,90 @@ export function crossPoint(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
   if (t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9) return null;
   return { x: a.x + rx * t, y: a.y + ry * t };
 }
+
+/** A straight edge of the objects being dragged (world mm, at the drag start) */
+export interface MovingEdge {
+  a: Pt;
+  b: Pt;
+}
+
+/** Straight edges of the dragged objects worth snapping (≥ 1 mm), longest first, at most `max`. */
+export function movingEdges(paths: Polyline[], max = 1500): MovingEdge[] {
+  const out: (MovingEdge & { l: number })[] = [];
+  for (const pl of paths)
+    for (let i = 0; i + 1 < pl.length; i++) {
+      const l = Math.hypot(pl[i + 1].x - pl[i].x, pl[i + 1].y - pl[i].y);
+      if (l >= MID_MIN) out.push({ a: pl[i], b: pl[i + 1], l });
+    }
+  out.sort((u, v) => v.l - u.l);
+  return out.slice(0, max).map(({ a, b }) => ({ a, b }));
+}
+
+/** Edges at most this far from parallel (radians) can lie on each other */
+const PARALLEL = 0.01;
+
+/**
+ * Edge snapping while dragging: when a straight edge of the dragged objects (moved by `d`) runs
+ * parallel to an edge of another object, within `tol` mm and side by side, adjust `d` so the two
+ * lie exactly on one line. A second, crossing pair of edges (e.g. the vertical sides after the
+ * horizontal ones) is lined up too, by sliding along the first. Returns the new delta and the
+ * edges it snapped to (for display), or null when nothing is near.
+ */
+export function findEdgeSnap(ix: SnapIndex, moving: MovingEdge[], d: Pt, tol: number, skip?: Set<string>): { d: Pt; edges: [Pt, Pt][] } | null {
+  if (!moving.length) return null;
+  type Hit = { n: Pt; u: Pt; dist: number; seg: Seg };
+  const pairs: Hit[] = [];
+  const c = ix.cell;
+  for (const e of moving) {
+    const a = { x: e.a.x + d.x, y: e.a.y + d.y };
+    const b = { x: e.b.x + d.x, y: e.b.y + d.y };
+    const L = Math.hypot(b.x - a.x, b.y - a.y);
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+    const n = { x: -u.y, y: u.x };
+    const x0 = Math.floor((Math.min(a.x, b.x) - tol) / c);
+    const x1 = Math.floor((Math.max(a.x, b.x) + tol) / c);
+    const y0 = Math.floor((Math.min(a.y, b.y) - tol) / c);
+    const y1 = Math.floor((Math.max(a.y, b.y) + tol) / c);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) continue;
+    const seen = new Set<Seg>();
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++)
+        for (const s of ix.segs.get(key(x, y)) ?? []) {
+          if (seen.has(s) || skip?.has(s.id)) continue;
+          seen.add(s);
+          const sl = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+          if (sl < MID_MIN) continue;
+          // Parallel (either direction)?
+          const cross = ((s.b.x - s.a.x) * u.y - (s.b.y - s.a.y) * u.x) / sl;
+          if (Math.abs(cross) > PARALLEL) continue;
+          // Signed distance from the moving edge's line to the other edge (its middle)
+          const mx = (s.a.x + s.b.x) / 2;
+          const my = (s.a.y + s.b.y) / 2;
+          const dist = (mx - a.x) * n.x + (my - a.y) * n.y;
+          if (Math.abs(dist) > tol) continue;
+          // Side by side: their extents along the edge overlap
+          const t0 = (s.a.x - a.x) * u.x + (s.a.y - a.y) * u.y;
+          const t1 = (s.b.x - a.x) * u.x + (s.b.y - a.y) * u.y;
+          if (Math.min(L, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1)) <= 1e-6) continue;
+          pairs.push({ n, u, dist, seg: s });
+        }
+  }
+  if (!pairs.length) return null;
+  pairs.sort((p, q) => Math.abs(p.dist) - Math.abs(q.dist));
+  const first = pairs[0];
+  let out = { x: d.x + first.n.x * first.dist, y: d.y + first.n.y * first.dist };
+  const edges: [Pt, Pt][] = [[first.seg.a, first.seg.b]];
+  // A crossing pair: slide along the first edge so it lines up as well
+  for (const p of pairs.slice(1)) {
+    const along = first.u.x * p.n.x + first.u.y * p.n.y;
+    if (Math.abs(along) < 0.5) continue;
+    // Distance left after the first correction
+    const left = p.dist - (first.n.x * p.n.x + first.n.y * p.n.y) * first.dist;
+    if (Math.abs(left) > tol) continue;
+    const t = left / along;
+    out = { x: out.x + first.u.x * t, y: out.y + first.u.y * t };
+    edges.push([p.seg.a, p.seg.b]);
+    break;
+  }
+  return { d: out, edges };
+}

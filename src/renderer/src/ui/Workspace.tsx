@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { buildSnapIndex, findSnap, type SnapIndex, type SnapPoint } from '../core/snap';
+import { buildSnapIndex, findEdgeSnap, findSnap, movingEdges, type MovingEdge, type SnapIndex, type SnapPoint } from '../core/snap';
 import type { Bounds, Item, Layer, Polyline, Pt, ShapeSpec } from '../core/types';
 import { copyOffsets, isEmpty, itemBounds, placedPaths, pathsBounds } from '../core/geometry';
 import { regularPolygonBox, shapePaths } from '../core/shapes';
@@ -74,7 +74,7 @@ const HANDLES: Handle[] = ['tl', 't', 'tr', 'r', 'br', 'b', 'bl', 'l'];
 
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; ox: number; oy: number; right?: boolean; moved?: boolean }
-  | { kind: 'move'; base: Item[]; ids: Set<string>; start: Pt; moved: boolean }
+  | { kind: 'move'; base: Item[]; ids: Set<string>; start: Pt; moved: boolean; edges?: MovingEdge[] }
   | { kind: 'scale'; base: Item[]; ids: Set<string>; b: Bounds; h: Handle }
   | { kind: 'rotate'; ids: Set<string>; c: Pt; a0: number }
   | { kind: 'marquee'; start: Pt; additive: boolean }
@@ -128,6 +128,8 @@ export function Workspace(p: Props) {
   const [space, setSpace] = useState(false);
   const userMoved = useRef(false);
   const [snapMark, setSnapMark] = useState<SnapPoint | null>(null);
+  /** Edges of other objects the dragged ones are lined up with */
+  const [snapEdges, setSnapEdges] = useState<[Pt, Pt][] | null>(null);
 
   const selSet = new Set(p.selectedIds);
   const hiddenLayers = new Set(p.layers.filter((l) => l.hidden).map((l) => l.id));
@@ -485,6 +487,19 @@ export function Workspace(p: Props) {
       ctx.setLineDash([]);
     }
 
+    // Edges the dragged objects are lined up with
+    if (snapEdges) {
+      ctx.strokeStyle = '#ff2fd0';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (const [a, b] of snapEdges) {
+        const [ax, ay] = toS(a.x, a.y);
+        const [bx, by] = toS(b.x, b.y);
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
+    }
     // Snap target under the cursor: □ vertex, △ midpoint, ○ centre, ✕ crossing
     if (snapMark) {
       const [x, y] = toS(snapMark.p.x, snapMark.p.y);
@@ -612,7 +627,7 @@ export function Workspace(p: Props) {
       ctx.stroke();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.items, p.layers, p.selectedIds, p.preview, p.jobFrame, p.laserPos, p.userOrigin, p.bedW, p.bedH, view, size, tick, overlay, pen, cursor && p.tool === 'line' ? cursor : null, p.tool, node, snapMark, p.wireframe, p.openGroup]);
+  }, [p.items, p.layers, p.selectedIds, p.preview, p.jobFrame, p.laserPos, p.userOrigin, p.bedW, p.bedH, view, size, tick, overlay, pen, cursor && p.tool === 'line' ? cursor : null, p.tool, node, snapMark, p.wireframe, p.openGroup, snapEdges]);
 
   // ---------- Mouse ----------
   const local = (e: React.MouseEvent) => {
@@ -873,9 +888,21 @@ export function Workspace(p: Props) {
         // A grabbed vertex lands exactly on another object's point; otherwise the 0.5 mm grid
         const to = objSnap(m, e, d.ids, d.base);
         setSnapMark(to);
-        const dx = to ? to.p.x - d.start.x : snap(m.x - d.start.x, !e.altKey);
-        const dy = to ? to.p.y - d.start.y : snap(m.y - d.start.y, !e.altKey);
+        let dx = to ? to.p.x - d.start.x : snap(m.x - d.start.x, !e.altKey);
+        let dy = to ? to.p.y - d.start.y : snap(m.y - d.start.y, !e.altKey);
         if (!d.moved && Math.hypot(dx, dy) * view.scale < 3) return;
+        // No point to snap to: a straight edge near a parallel edge of another object lands exactly on it
+        let lined: [Pt, Pt][] | null = null;
+        if (!to && p.snapObjects && !e.altKey && !e.shiftKey) {
+          d.edges ??= movingEdges(d.base.filter((it) => d.ids.has(it.id) && it.kind === 'vector' && it.paths).flatMap((it) => worldPaths(it)));
+          const es = findEdgeSnap(snapIndex(d.base), d.edges, { x: dx, y: dy }, 8 / view.scale, d.ids);
+          if (es) {
+            dx = es.d.x;
+            dy = es.d.y;
+            lined = es.edges;
+          }
+        }
+        setSnapEdges(lined);
         if (!d.moved) {
           d.moved = true;
           p.onBeginEdit();
@@ -944,6 +971,7 @@ export function Workspace(p: Props) {
     const d = drag.current;
     drag.current = null;
     setSnapMark(null);
+    setSnapEdges(null);
     if (!d) return;
     const { sx, sy } = local(e);
     const m = toMM(sx, sy);
