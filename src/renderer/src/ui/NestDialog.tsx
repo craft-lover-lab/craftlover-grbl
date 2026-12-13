@@ -108,7 +108,7 @@ export function NestDialog(p: {
             </option>
           </select>
           <label title={t('nest.spacingTip')}>{t('nest.spacing')}</label>
-          <NumField value={o.spacing} min={0} step={0.5} onCommit={(v) => set({ spacing: Math.max(0, Math.min(50, v)) })} />
+          <NumField value={o.sharedEdges ? 0 : o.spacing} min={0} step={0.5} disabled={!!o.sharedEdges} onCommit={(v) => set({ spacing: Math.max(0, Math.min(50, v)) })} />
           <label title={t('nest.marginTip')}>{t('nest.margin')}</label>
           <NumField value={o.margin} min={0} step={0.5} onCommit={(v) => set({ margin: Math.max(0, Math.min(100, v)) })} />
           <label title={t('nest.rotateTip')}>{t('nest.rotate')}</label>
@@ -133,6 +133,9 @@ export function NestDialog(p: {
         </label>
         <label className="chk" title={t('nest.avoidTip')}>
           <input type="checkbox" checked={o.avoidOthers} disabled={!!run} onChange={(e) => set({ avoidOthers: e.target.checked })} /> {t('nest.avoid')}
+        </label>
+        <label className="chk" title={t('nest.sharedTip')}>
+          <input type="checkbox" checked={!!o.sharedEdges} disabled={!!run} onChange={(e) => set({ sharedEdges: e.target.checked })} /> {t('nest.shared')}
         </label>
         <label className="chk" title={t('nest.fillTip')}>
           <input type="checkbox" checked={o.fill} disabled={!!run} onChange={(e) => set({ fill: e.target.checked })} /> {t('nest.fill')}

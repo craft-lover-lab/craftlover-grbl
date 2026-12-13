@@ -553,6 +553,11 @@ export function App() {
     setSelectedIds(res.ids);
     setNestOpen(false);
     g.push(res.unplaced ? t('nest.doneSome', { n: res.placed, u: res.unplaced }) : t('nest.done', { n: res.placed }));
+    // Shared edges only save time when the overlapping line is cut once
+    if (plan.input.sharedEdges && (r.shared ?? 0) > 0) {
+      if (!optimize.removeOverlap) setOptimize({ ...optimize, removeOverlap: true });
+      g.push(t('nest.sharedDone', { mm: Math.round(r.shared ?? 0) }));
+    }
     return res;
   }
   const activeLayer = layers.find((l) => l.id === activeLayerId) ?? layers[0];

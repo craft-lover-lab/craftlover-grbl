@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { nest, Nester, placePoint, type NestInput } from '../src/renderer/src/core/nest';
 import type { Pt } from '../src/renderer/src/core/types';
+import { removeOverlaps } from '../src/renderer/src/core/optimize';
 
 const rect = (x: number, y: number, w: number, h: number): Pt[] => [
   { x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }, { x, y },
@@ -136,5 +137,34 @@ describe('nesting plan (bookmarks)', () => {
     const res = applyNestResult(items, plan, r);
     expect(r.placements.length).toBe(4); // 4 × (20 + 2) fit across 100 mm
     expect(new Set(res.items.map((i) => i.id)).size).toBe(res.items.length);
+  });
+});
+
+describe('shared cut lines', () => {
+  /** A panel with a straight bottom and a wavy top: its nesting outline is simplified and grown */
+  const wavy = (w: number, h: number): Pt[] => {
+    const pts: Pt[] = [{ x: 0, y: 0 }, { x: w, y: 0 }];
+    for (let i = 0; i <= 200; i++) {
+      const x = w - (i / 200) * w;
+      pts.push({ x, y: h + 1.5 * Math.sin(x / 3) });
+    }
+    pts.push({ x: 0, y: 0 });
+    return pts;
+  };
+  const len = (ps: Pt[][]) => ps.reduce((n, pl) => n + pl.slice(1).reduce((m, p, i) => m + Math.hypot(p.x - pl[i].x, p.y - pl[i].y), 0), 0);
+  const run = (sharedEdges: boolean) => {
+    const inp = base({ shapes: [wavy(100, 40), wavy(100, 40), wavy(100, 30), wavy(80, 30)].map((p) => ({ polys: [p], rotatable: true })), container: { minX: 0, minY: 0, maxX: 300, maxY: 300 }, rotations: [0, 90, 180, 270], sharedEdges });
+    const r = new Nester(inp).run(new Nester(inp).defaultOrder());
+    const paths = r.placements.map((p) => inp.shapes[p.shape].polys[0].map((q) => placePoint(q, p)));
+    return { r, paths, cut: len(paths), once: len(removeOverlaps(paths).flat()) };
+  };
+  it('slides parts into real contact so straight edges are cut once', () => {
+    const plain = run(false);
+    const shared = run(true);
+    // Without it the simplified outlines leave a thin gap: nothing to share
+    expect(plain.once).toBeCloseTo(plain.cut, 3);
+    expect(shared.r.placements.length).toBe(4);
+    expect(shared.once).toBeLessThan(shared.cut - 90);
+    for (let i = 0; i < shared.paths.length; i++) for (let j = i + 1; j < shared.paths.length; j++) expect(overlaps(shared.paths[i], shared.paths[j])).toBe(false);
   });
 });

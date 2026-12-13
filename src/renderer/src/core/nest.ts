@@ -40,6 +40,11 @@ export interface NestInput {
   fill: boolean;
   /** Upper limit on the number of parts placed in fill mode */
   maxParts?: number;
+  /**
+   * Prefer positions where straight edges lie on edges already placed, so the shared line can be
+   * cut once (with no gap between parts). Trades a little compactness for shared length.
+   */
+  sharedEdges?: boolean;
 }
 
 /** Part `shape` rotated by `angle` (degrees, about the bed origin) then moved by (x, y) mm. */
@@ -56,6 +61,10 @@ export interface NestResult {
   unplaced: number[];
   /** Box around the placed parts (mm) */
   bounds: Bounds | null;
+  /** Length of edges shared between parts (mm), with sharedEdges */
+  shared?: number;
+  /** What the shared edges are worth in the layout score (mm²) */
+  bonus?: number;
 }
 
 // ---------- geometry helpers ----------
@@ -239,6 +248,10 @@ interface Prepared {
   /** Outline per allowed angle */
   rot: Map<number, { paths: Paths; box: IBox }>;
   area: number;
+  /** Outline length (µm) */
+  perimeter: number;
+  /** Shared edges: the real outline per angle (not simplified), to slide parts into contact */
+  exact?: Map<number, Paths>;
 }
 
 interface Placed {
@@ -247,6 +260,9 @@ interface Placed {
   dx: number;
   dy: number;
   box: IBox;
+  /** Shared edge length with the parts placed before it (mm) and its score bonus (mm²) */
+  shared: number;
+  bonus: number;
 }
 
 export class Nester {
@@ -254,6 +270,7 @@ export class Nester {
   private obstacles: Paths;
   private inner: IBox;
   private nfpCache = new Map<string, Paths>();
+  private exactObstacles: Paths = [];
 
   constructor(private input: NestInput) {
     const grow = Math.max(0, input.spacing) / 2;
@@ -266,11 +283,18 @@ export class Nester {
         rot.set(a, { paths, box: boxOf(paths) });
       }
       const area = base.reduce((t, r) => t + Math.abs(ClipperLib.Clipper.Area(r)), 0);
-      return { rot, area };
+      const perimeter = base.reduce((t, r) => t + r.reduce((u, p, i) => u + Math.hypot(r[(i + 1) % r.length].X - p.X, r[(i + 1) % r.length].Y - p.Y), 0), 0);
+      let exact: Map<number, Paths> | undefined;
+      if (input.sharedEdges) {
+        const ex = exactOutline(s.polys);
+        exact = new Map([...rot.keys()].map((a) => [a, rotate(ex, a)]));
+      }
+      return { rot, area, perimeter, exact };
     });
     // Only the outer outlines of the other objects, simplified like the parts: their engraving
     // (text, details) lies inside and would make every no-fit polygon huge and very slow
     this.obstacles = input.obstacles.length ? nestOutline(input.obstacles, grow) : [];
+    if (input.sharedEdges && input.obstacles.length) this.exactObstacles = exactOutline(input.obstacles);
     // Parts are grown by half the gap, so the edge only needs the rest of the margin
     const inset = Math.max(0, input.margin - grow) * SCALE;
     const c = input.container;
@@ -295,7 +319,11 @@ export class Nester {
   /** Best position for one part next to the ones already placed, or null when it does not fit. */
   private placeOne(shape: number, placed: Placed[], obstacleNfp: Map<number, Paths>, total: IBox | null): Placed | null {
     let best: { p: Placed; score: number[] } | null = null;
-    for (const [angle, { paths, box }] of this.prep[shape].rot) {
+    const pr = this.prep[shape];
+    // Shared edges: a full edge as long as the part is wide is worth half its area
+    const weight = this.input.sharedEdges ? (0.5 * Math.sqrt(pr.area)) / SCALE : 0;
+    const maxBonus = weight * (pr.perimeter / SCALE);
+    for (const [angle, { paths, box }] of pr.rot) {
       if (!paths.length) continue;
       // Inner-fit rectangle: offsets that keep the part inside the container
       const x0 = this.inner.minX - box.minX;
@@ -323,8 +351,15 @@ export class Nester {
             ? { minX: Math.min(total.minX, pb.minX), minY: Math.min(total.minY, pb.minY), maxX: Math.max(total.maxX, pb.maxX), maxY: Math.max(total.maxY, pb.maxY) }
             : pb;
           // Compact first (box area, in mm²), then as low and as far left as possible
-          const score = [Math.round(((t.maxX - t.minX) / SCALE) * ((t.maxY - t.minY) / SCALE)), Math.round(pb.minY / 100), pb.minX];
-          if (!best || less(score, best.score)) best = { p: { shape, angle, dx: v.X, dy: v.Y, box: pb }, score };
+          const area = ((t.maxX - t.minX) / SCALE) * ((t.maxY - t.minY) / SCALE);
+          let shared = 0;
+          let bonus = 0;
+          if (weight > 0 && placed.length && !(best && Math.round(area - maxBonus) > best.score[0])) {
+            shared = sharedLength(paths, v, pb, placed, (q) => this.prep[q.shape].rot.get(q.angle)!.paths) / SCALE;
+            bonus = weight * shared;
+          }
+          const score = [Math.round(area - bonus), Math.round(pb.minY / 100), pb.minX];
+          if (!best || less(score, best.score)) best = { p: { shape, angle, dx: v.X, dy: v.Y, box: pb, shared, bonus }, score };
         }
     }
     return best?.p ?? null;
@@ -343,15 +378,60 @@ export class Nester {
 
   private obstacleCache = new Map<number, Paths>();
 
+  /**
+   * Slide a placed part down, then left, then down again until its real outline touches its
+   * neighbours. The nester works on simplified outlines grown by up to 0.5 mm, which leaves a
+   * thin gap; closing it makes straight edges coincide, so the shared line can be cut once.
+   */
+  private settle(p: Placed, placed: Placed[]): Placed {
+    const ex = this.prep[p.shape].exact?.get(p.angle);
+    if (!ex?.length) return p;
+    const own = boxOf(ex);
+    const hits = (dx: number, dy: number) => {
+      const b = { minX: own.minX + dx, minY: own.minY + dy, maxX: own.maxX + dx, maxY: own.maxY + dy };
+      if (b.minX < this.inner.minX - TOUCH || b.minY < this.inner.minY - TOUCH) return true;
+      const me = shift(ex, dx, dy);
+      const near = (o: Paths, ob: IBox) => ob.minX < b.maxX && ob.maxX > b.minX && ob.minY < b.maxY && ob.maxY > b.minY && overlapArea(me, o) > OVERLAP_AREA;
+      for (const q of placed) {
+        const qe = this.prep[q.shape].exact?.get(q.angle);
+        if (!qe) continue;
+        const qb = boxOf(qe);
+        if (near(shift(qe, q.dx, q.dy), { minX: qb.minX + q.dx, minY: qb.minY + q.dy, maxX: qb.maxX + q.dx, maxY: qb.maxY + q.dy })) return true;
+      }
+      return this.exactObstacles.length > 0 && near(this.exactObstacles, boxOf(this.exactObstacles));
+    };
+    let { dx, dy } = p;
+    if (hits(dx, dy)) return p;
+    for (const [ux, uy] of [[0, -1], [-1, 0], [0, -1]]) {
+      // Largest free slide up to SETTLE_MAX, to the µm
+      let lo = 0;
+      let hi = SETTLE_MAX;
+      if (!hits(dx + ux * hi, dy + uy * hi)) lo = hi;
+      else
+        while (hi - lo > 1) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (hits(dx + ux * mid, dy + uy * mid)) hi = mid;
+          else lo = mid;
+        }
+      dx += ux * lo;
+      dy += uy * lo;
+    }
+    if (dx === p.dx && dy === p.dy) return p;
+    const mx = dx - p.dx;
+    const my = dy - p.dy;
+    return { ...p, dx, dy, box: { minX: p.box.minX + mx, minY: p.box.minY + my, maxX: p.box.maxX + mx, maxY: p.box.maxY + my } };
+  }
+
   /** One greedy layout for a given part order. */
   run(order: number[], onPart?: (done: number, total: number) => void): NestResult {
     const placed: Placed[] = [];
     const unplaced: number[] = [];
     let total: IBox | null = null;
     const add = (s: number) => {
-      const p = this.placeOne(s, placed, this.obstacleCache, total);
-      onPart?.(placed.length + unplaced.length + (p ? 1 : 0), order.length);
-      if (!p) return false;
+      const p0 = this.placeOne(s, placed, this.obstacleCache, total);
+      onPart?.(placed.length + unplaced.length + (p0 ? 1 : 0), order.length);
+      if (!p0) return false;
+      const p = this.input.sharedEdges ? this.settle(p0, placed) : p0;
       placed.push(p);
       total = total
         ? { minX: Math.min(total.minX, p.box.minX), minY: Math.min(total.minY, p.box.minY), maxX: Math.max(total.maxX, p.box.maxX), maxY: Math.max(total.maxY, p.box.maxY) }
@@ -376,14 +456,77 @@ export class Nester {
       placements: placed.map((p) => ({ shape: p.shape, angle: p.angle, x: p.dx / SCALE, y: p.dy / SCALE })),
       unplaced: this.input.fill ? [] : unplaced,
       bounds: t ? { minX: t.minX / SCALE, minY: t.minY / SCALE, maxX: t.maxX / SCALE, maxY: t.maxY / SCALE } : null,
+      shared: placed.reduce((n, p) => n + p.shared, 0),
+      bonus: placed.reduce((n, p) => n + p.bonus, 0),
     };
   }
 
   /** Larger is better: more parts placed, then a smaller box around them. */
   static score(r: NestResult): number[] {
     const b = r.bounds;
-    return [r.placements.length, b ? -Math.round((b.maxX - b.minX) * (b.maxY - b.minY)) : 0];
+    return [r.placements.length, b ? -Math.round((b.maxX - b.minX) * (b.maxY - b.minY) - (r.bonus ?? 0)) : 0];
   }
+}
+
+/** How far a part may slide to close the gap left by simplified outlines (µm) */
+const SETTLE_MAX = 600;
+/** Overlap area that still counts as touching (µm²): 0.0004 mm² */
+const OVERLAP_AREA = 400;
+
+/** The part's real outer outline (merged, holes dropped, not simplified). */
+function exactOutline(polys: Pt[][]): Paths {
+  const rings = polys.map(toPath).filter((r) => r.length >= 3);
+  for (const r of rings) if (!ClipperLib.Clipper.Orientation(r)) r.reverse();
+  return clip(ClipperLib.ClipType.ctUnion, rings, [])
+    .filter((r) => ClipperLib.Clipper.Orientation(r))
+    .map((r) => ClipperLib.Clipper.CleanPolygon(r, 0.002 * SCALE))
+    .filter((r) => r.length >= 3);
+}
+
+function overlapArea(a: Paths, b: Paths): number {
+  return clip(ClipperLib.ClipType.ctIntersection, a, b).reduce((t, r) => t + Math.abs(ClipperLib.Clipper.Area(r)), 0);
+}
+
+/** Edges closer than this (µm) and parallel count as one line */
+const SHARE_TOL = 20;
+
+/**
+ * Length (µm) of the part's edges, moved by `v`, that run along edges of parts already placed
+ * (parallel, on the same line within SHARE_TOL, overlapping).
+ */
+function sharedLength(paths: Paths, v: { X: number; Y: number }, pb: IBox, placed: Placed[], outline: (q: Placed) => Paths): number {
+  let total = 0;
+  for (const q of placed) {
+    const b = q.box;
+    if (b.minX > pb.maxX + SHARE_TOL || b.maxX < pb.minX - SHARE_TOL || b.minY > pb.maxY + SHARE_TOL || b.maxY < pb.minY - SHARE_TOL) continue;
+    const other = outline(q);
+    for (const r of paths)
+      for (let i = 0; i < r.length; i++) {
+        const ax = r[i].X + v.X;
+        const ay = r[i].Y + v.Y;
+        const bx = r[(i + 1) % r.length].X + v.X;
+        const by = r[(i + 1) % r.length].Y + v.Y;
+        const L = Math.hypot(bx - ax, by - ay);
+        if (L < 1000) continue; // edges under 1 mm: curves, not worth it
+        const ux = (bx - ax) / L;
+        const uy = (by - ay) / L;
+        for (const o of other)
+          for (let j = 0; j < o.length; j++) {
+            const cx = o[j].X + q.dx;
+            const cy = o[j].Y + q.dy;
+            const dx = o[(j + 1) % o.length].X + q.dx;
+            const dy = o[(j + 1) % o.length].Y + q.dy;
+            // Both ends of the other edge on this edge's line?
+            if (Math.abs((cx - ax) * uy - (cy - ay) * ux) > SHARE_TOL || Math.abs((dx - ax) * uy - (dy - ay) * ux) > SHARE_TOL) continue;
+            const t0 = (cx - ax) * ux + (cy - ay) * uy;
+            const t1 = (dx - ax) * ux + (dy - ay) * uy;
+            const lo = Math.max(0, Math.min(t0, t1));
+            const hi = Math.min(L, Math.max(t0, t1));
+            if (hi > lo) total += hi - lo;
+          }
+      }
+  }
+  return total;
 }
 
 function less(a: number[], b: number[]) {

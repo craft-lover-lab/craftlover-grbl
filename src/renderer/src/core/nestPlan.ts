@@ -20,6 +20,8 @@ export interface NestOptions {
   avoidOthers: boolean;
   /** Search time (ms) */
   timeMs: number;
+  /** Parts touch (no gap) and straight edges are lined up so a shared line is cut once */
+  sharedEdges?: boolean;
 }
 
 export const DEFAULT_NEST: NestOptions = { area: 'bed', spacing: 2, margin: 2, rotateStep: 90, split: true, fill: false, avoidOthers: true, timeMs: 3000 };
@@ -188,7 +190,7 @@ export function buildNestPlan(all: Item[], selectedIds: Set<string>, o: NestOpti
 
   const rotations = o.rotateStep > 0 ? Array.from({ length: Math.max(1, Math.round(360 / o.rotateStep)) }, (_, k) => k * o.rotateStep).filter((a) => a < 360) : [0];
   return {
-    input: { shapes, container, obstacles, spacing: o.spacing, margin: o.margin, rotations, fill: o.fill },
+    input: { shapes, container, obstacles, spacing: o.sharedEdges ? 0 : o.spacing, margin: o.margin, rotations, fill: o.fill, sharedEdges: !!o.sharedEdges },
     clusters,
     replaced,
     containerId,
