@@ -1895,8 +1895,10 @@ export function App() {
   (window as any).__laserSetCopies = (cols: number, rows: number) => setItems((a) => a.map((i, k) => (k === 0 ? { ...i, copies: { ...i.copies, cols, rows } } : i)));
 
   // ---------- Running jobs ----------
+  /** 0.1 mm steps, finer for small overshoots (so "-0.0" never shows) */
+  const mm = (v: number) => (Math.abs(v) < 0.1 && Math.abs(v) > 1e-9 ? v.toFixed(3) : v.toFixed(1));
   const outOfBedText = (b: Bounds) =>
-    t('job.outOfBed', { x0: b.minX.toFixed(1), y0: b.minY.toFixed(1), x1: b.maxX.toFixed(1), y1: b.maxY.toFixed(1), w: machine.bedW, h: machine.bedH });
+    t('job.outOfBed', { x0: mm(b.minX), y0: mm(b.minY), x1: mm(b.maxX), y1: mm(b.maxY), w: machine.bedW, h: machine.bedH });
 
   function buildJob() {
     if (runSelected && !selItems.length) throw new Error(t('job.noSelection'));

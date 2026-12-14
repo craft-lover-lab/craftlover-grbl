@@ -166,5 +166,7 @@ describe('shared cut lines', () => {
     expect(shared.r.placements.length).toBe(4);
     expect(shared.once).toBeLessThan(shared.cut - 90);
     for (let i = 0; i < shared.paths.length; i++) for (let j = i + 1; j < shared.paths.length; j++) expect(overlaps(shared.paths[i], shared.paths[j])).toBe(false);
+    // Slid against the edge, never past it (the job would not fit the bed)
+    for (const pl of shared.paths) for (const q of pl) expect(Math.min(q.x, q.y)).toBeGreaterThanOrEqual(-1e-9);
   });
 });

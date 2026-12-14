@@ -528,7 +528,7 @@ export function gcodeBounds(lines: string[]): Bounds {
   return b;
 }
 
-/** True when the bounds stay inside the bed (0..bedW × 0..bedH), with a tiny tolerance. */
-export function insideBed(b: Bounds, m: Pick<MachineProfile, 'bedW' | 'bedH'>, tol = 0.001): boolean {
+/** True when the bounds stay inside the bed (0..bedW × 0..bedH), with a tolerance of 0.01 mm (nesting lets parts touch the edge within a few µm). */
+export function insideBed(b: Bounds, m: Pick<MachineProfile, 'bedW' | 'bedH'>, tol = 0.01): boolean {
   return b.minX >= -tol && b.minY >= -tol && b.maxX <= m.bedW + tol && b.maxY <= m.bedH + tol;
 }

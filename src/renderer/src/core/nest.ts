@@ -389,7 +389,7 @@ export class Nester {
     const own = boxOf(ex);
     const hits = (dx: number, dy: number) => {
       const b = { minX: own.minX + dx, minY: own.minY + dy, maxX: own.maxX + dx, maxY: own.maxY + dy };
-      if (b.minX < this.inner.minX - TOUCH || b.minY < this.inner.minY - TOUCH) return true;
+      if (b.minX < this.inner.minX || b.minY < this.inner.minY) return true;
       const me = shift(ex, dx, dy);
       const near = (o: Paths, ob: IBox) => ob.minX < b.maxX && ob.maxX > b.minX && ob.minY < b.maxY && ob.maxY > b.minY && overlapArea(me, o) > OVERLAP_AREA;
       for (const q of placed) {
