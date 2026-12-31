@@ -158,8 +158,10 @@ export interface LastMarks {
 /**
  * Where mark `i` probably is: at the same place as on the last sheet when that sheet had the same
  * marks, else where it is in the design; corrected by the marks already recorded on this sheet.
+ * Before anything is recorded the guesses are moved together into the machine's reach: an imported
+ * design starts 10 mm from the corner, which alone can put its top marks out of reach.
  */
-export function guessMark(i: number, design: Pt[], rec: (Pt | null)[], last?: LastMarks | null): Pt {
+export function guessMark(i: number, design: Pt[], rec: (Pt | null)[], last?: LastMarks | null, reach?: { w: number; h: number }): Pt {
   const same =
     !!last &&
     last.design?.length === design.length &&
@@ -167,13 +169,37 @@ export function guessMark(i: number, design: Pt[], rec: (Pt | null)[], last?: La
     design.every((p, k) => Math.abs(p.x - design[0].x - (last.design[k].x - last.design[0].x)) < 0.5 && Math.abs(p.y - design[0].y - (last.design[k].y - last.design[0].y)) < 0.5);
   const est = same ? last!.laser : design;
   const known = rec.map((r, k) => (r && k !== i ? k : -1)).filter((k) => k >= 0);
-  if (!known.length) return est[i];
+  if (!known.length) {
+    const s = reach && shiftToFit(ptsBounds(est), reach.w, reach.h);
+    return s ? { x: est[i].x + s.x, y: est[i].y + s.y } : est[i];
+  }
   if (known.length >= 2) {
     const m = fitMarks([est[known[0]], est[known[1]]], [rec[known[0]]!, rec[known[1]]!]);
     if (m) return applyAffine(m, est[i]);
   }
   const k = known[0];
   return { x: est[i].x + rec[k]!.x - est[k].x, y: est[i].y + rec[k]!.y - est[k].y };
+}
+
+const ptsBounds = (pts: Pt[]): Bounds => ({
+  minX: Math.min(...pts.map((p) => p.x)),
+  minY: Math.min(...pts.map((p) => p.y)),
+  maxX: Math.max(...pts.map((p) => p.x)),
+  maxY: Math.max(...pts.map((p) => p.y)),
+});
+
+/** A guess is this good (mm) once one mark is recorded: a print can be slightly stretched or turned */
+export const GUESS_TOL = 2;
+
+/**
+ * With a mark recorded, the board's place is known: marks still to come that the laser cannot
+ * reach, and how far the board must move so all of them can be (null: they never fit).
+ */
+export function marksOutOfReach(design: Pt[], rec: (Pt | null)[], last: LastMarks | null | undefined, w: number, h: number): { out: number[]; shift: Pt | null } {
+  if (!rec.some(Boolean)) return { out: [], shift: null };
+  const at = design.map((_, i) => rec[i] ?? guessMark(i, design, rec, last));
+  const past = (p: Pt) => Math.max(-p.x, -p.y, p.x - w, p.y - h);
+  return { out: at.flatMap((p, i) => (!rec[i] && past(p) > GUESS_TOL ? [i] : [])), shift: shiftToFit(ptsBounds(at), w, h) };
 }
 
 const COPIES_1 = { cols: 1, rows: 1, gapX: 5, gapY: 5 };

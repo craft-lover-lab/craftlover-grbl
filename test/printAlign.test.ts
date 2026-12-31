@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAffine, findMarks, fitInfo, fitMarks, guessMark, onlyCrosses, shiftToFit, transformDesign } from '../src/renderer/src/core/printAlign';
+import { applyAffine, findMarks, fitInfo, fitMarks, guessMark, marksOutOfReach, onlyCrosses, shiftToFit, transformDesign } from '../src/renderer/src/core/printAlign';
 import { itemWithPaths, worldPaths } from '../src/renderer/src/core/nodes';
 import type { Item, Layer, Polyline, Pt } from '../src/renderer/src/core/types';
 
@@ -91,6 +91,21 @@ describe('print alignment', () => {
     near(guessMark(1, moved, [{ x: 3.2, y: 0.7 }, null, null], last), { x: 1.7, y: 373.7 });
     // Other marks: the last sheet says nothing
     near(guessMark(0, [design[0], design[1], { x: 200, y: 200 }], [null, null, null], last), design[0]);
+  });
+  it('top marks past the reach: first guesses fit, and the board shift is told', () => {
+    // Imported 10 mm from the corner: the top crosses are drawn at Y 384.5, the machine reaches 379
+    const design = [{ x: 12.5, y: 12.5 }, { x: 12.5, y: 384.5 }, { x: 384.5, y: 384.5 }];
+    const reach = { w: 410, h: 379 };
+    near(guessMark(0, design, [null, null, null], null, reach), { x: 12.5, y: 7 });
+    near(guessMark(1, design, [null, null, null], null, reach), { x: 12.5, y: 379 });
+    // Board where sheet 1 lay: all reachable
+    expect(marksOutOfReach(design, [LASER.bl, null, null], null, 410, 379).out).toEqual([]);
+    // Board 11 mm higher: the top marks are out, move it down
+    const r = marksOutOfReach(design, [{ x: 2.7, y: 11.7 }, null, null], null, 410, 379);
+    expect(r.out).toEqual([1, 2]);
+    expect(r.shift!.y).toBeCloseTo(-4.7);
+    expect(marksOutOfReach(design, [{ x: 2.7, y: 5 }, null, null], null, 410, 360).shift).toBeNull();
+    expect(marksOutOfReach(design, [null, null, null], null, 410, 379).out).toEqual([]);
   });
   it('says how far to move the board', () => {
     const b = (minX: number, maxX: number, minY: number, maxY: number) => ({ minX, maxX, minY, maxY });
