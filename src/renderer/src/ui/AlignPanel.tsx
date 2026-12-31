@@ -25,6 +25,8 @@ export function AlignPanel(p: {
   beam: (on: boolean) => void;
   record: () => void;
   restart: () => void;
+  /** Marks the laser cannot reach with the board where it is, and how far to move it */
+  out: { out: number[]; shift: Pt | null };
   info: FitInfo | null;
   /** All marks are recorded, but no fit exists (marks on one line) */
   noFit: boolean;
@@ -68,7 +70,7 @@ export function AlignPanel(p: {
                 {p.rec[i] ? '✓' : `${i + 1}.`} {name(m, i)}
               </b>
               <span className="muted">{p.rec[i] ? `X ${p.rec[i]!.x.toFixed(2)}  Y ${p.rec[i]!.y.toFixed(2)}` : '—'}</span>
-              <button disabled={!p.canMove || p.busy} onClick={() => p.goMark(i)} title={t('pc.goTip')}>
+              <button disabled={!p.canMove || p.busy || p.out.out.includes(i) || (i > 0 && !p.rec.some(Boolean))} onClick={() => p.goMark(i)} title={t('pc.goTip')}>
                 ➜ {t('pc.go')}
               </button>
             </div>
@@ -83,6 +85,12 @@ export function AlignPanel(p: {
                 {p.beamOn ? `🔴 ${t('jog.fireOff')}` : `🔆 ${t('jog.fire', { power: p.machine.firePower ?? 3 })}`}
               </button>
             </div>
+          )}
+          {p.out.out.length > 0 && (
+            <p className="warn-text">
+              ⚠ {t('pc.markOut', { names: p.out.out.map((i) => name(p.marks[i], i)).join(', '), w: p.machine.bedW, h: p.machine.bedH })}{' '}
+              {p.out.shift ? t('pc.markShift', { x: sign(p.out.shift.x), y: sign(p.out.shift.y) }) : t('pc.markNever')}
+            </p>
           )}
           {p.marks.length === 2 && <p className="muted small">{t('pc.two')}</p>}
           {!p.marks.length && (

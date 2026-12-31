@@ -34,7 +34,7 @@ import { FilletDialog, QrDialog, SmallerDialog, TextPathDialog, VarTextDialog, t
 import { qrPaths } from '../core/qr';
 import { CenterFinderDialog, comboOf, IntervalTestDialog, KeysDialog } from './LaserTools';
 import { AlignPanel } from './AlignPanel';
-import { findMarks, fitInfo, fitMarks, guessMark, marksFromObjects, onlyCrosses, transformDesign, type LastMarks } from '../core/printAlign';
+import { findMarks, fitInfo, fitMarks, guessMark, marksFromObjects, marksOutOfReach, onlyCrosses, transformDesign, type LastMarks } from '../core/printAlign';
 import { buildIntervalTest, rotaryOf, type IntervalTestOptions } from '../core/laserTools';
 import { exportDxf, exportSvg, maskFromShapes } from '../io/exportVec';
 import { rasterize } from '../core/raster';
@@ -1254,11 +1254,22 @@ export function App() {
   useEffect(() => window.laser?.onFire?.(({ on }) => setBeamOn(on)), []);
   const beam = (on: boolean) =>
     window.laser.fire(on, Math.round((machine.sMax * (machine.firePower ?? 3)) / 100), clampFireMax(machine.fireMaxS ?? 60)).catch((e: Error) => g.push(`⚠ ${errorText(e)}`));
+  const unreachable = (rec: (Pt | null)[]) =>
+    marksOutOfReach(
+      found.marks.map((m) => m.at),
+      rec,
+      lastMarks,
+      machine.bedW,
+      machine.bedH,
+    );
+  const alignOut = align && !align.done ? unreachable(alignRec) : { out: [], shift: null };
   /** Move to where mark `i` should be and switch the positioning beam on there */
   async function goMark(i: number, rec = alignRec) {
     if (!canMove) return;
     setAlign((a) => a && { ...a, current: i });
-    const to = guessMark(i, found.marks.map((m) => m.at), rec, lastMarks);
+    // Out of reach: the panel says how far to move the board, and the head stays where it is
+    if (unreachable(rec).out.includes(i)) return void beam(false);
+    const to = guessMark(i, found.marks.map((m) => m.at), rec, lastMarks, { w: machine.bedW, h: machine.bedH });
     // A guess can fall just outside the bed: go to the edge, the user steps from there
     const x = Math.min(machine.bedW, Math.max(0, to.x));
     const y = Math.min(machine.bedH, Math.max(0, to.y));
@@ -2827,6 +2838,7 @@ export function App() {
                             beam={beam}
                             record={recordMark}
                             restart={() => (setAlignIds(null), setAlign(NO_ALIGN))}
+                            out={alignOut}
                             info={aligned?.info ?? null}
                             noFit={alignFull && !aligned}
                             area={aligned?.area ?? null}
