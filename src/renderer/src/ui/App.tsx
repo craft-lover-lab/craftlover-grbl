@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Anchor, Bounds, FinishPos, Item, JobOptions, Layer, MachineProfile, MaterialPreset, OriginMode, Pt } from '../core/types';
-import { itemBounds, uid } from '../core/geometry';
+import { itemBounds, itemsBounds, uid } from '../core/geometry';
 import { activeItems, frameGcode, gcodeBounds, generateJob, insideBed, jobBounds, startPoint } from '../core/gcode';
 import { resumeGcode } from '../core/gcodeSim';
 import { PreviewDialog } from './PreviewDialog';
@@ -32,7 +32,9 @@ import { PALETTE, Palette, PropertyBar, TOOL_LAYERS, ToolBar, type PropertyActio
 import { circularArray, closePaths, filletPaths, gridArray, offsetPaths, removeDuplicates } from '../core/designTools';
 import { FilletDialog, QrDialog, SmallerDialog, TextPathDialog, VarTextDialog, type QrSpec } from './DesignDialogs';
 import { qrPaths } from '../core/qr';
-import { CenterFinderDialog, comboOf, IntervalTestDialog, KeysDialog, PrintCutDialog } from './LaserTools';
+import { CenterFinderDialog, comboOf, IntervalTestDialog, KeysDialog } from './LaserTools';
+import { AlignPanel } from './AlignPanel';
+import { findMarks, fitInfo, fitMarks, guessMark, marksFromObjects, onlyCrosses, transformDesign, type LastMarks } from '../core/printAlign';
 import { buildIntervalTest, rotaryOf, type IntervalTestOptions } from '../core/laserTools';
 import { exportDxf, exportSvg, maskFromShapes } from '../io/exportVec';
 import { rasterize } from '../core/raster';
@@ -418,7 +420,6 @@ export function App() {
   useEffect(() => {
     if (openGroup && !inOpenGroup) setOpenGroup(null);
   }, [openGroup, inOpenGroup]);
-  const itemCenter = (i: Item): Pt => ({ x: i.x + i.w / 2, y: i.y + i.h / 2 });
   /** Selected objects that may be changed (locked ones stay where they are) */
   const editSet = new Set(selItems.filter((i) => !i.locked).map((i) => i.id));
   const [toolDlg, setToolDlg] = useState<'offset' | 'grid' | 'circ' | 'close' | null>(null);
@@ -445,7 +446,7 @@ export function App() {
   const [repeatInfo, setRepeatInfo] = useState<{ n: number; total: number; waitUntil: number } | null>(null);
   /** Custom keyboard shortcuts: menu command (its text key) → key combination */
   const [shortcuts, setShortcuts] = useStored<Record<string, string>>('shortcuts', {});
-  const [laserDlg, setLaserDlg] = useState<'center' | 'printcut' | 'interval' | 'keys' | null>(null);
+  const [laserDlg, setLaserDlg] = useState<'center' | 'interval' | 'keys' | null>(null);
   /** Default cut settings per colour: new layers of that colour start with them */
   const [colorDefaults, setColorDefaults] = useStored<Record<string, MaterialPreset>>('colorDefaults', {});
   const withColorDefault = (l: Layer, keepMode: boolean): Layer => {
@@ -1193,12 +1194,107 @@ export function App() {
     setSelectedIds(r.items.map((i) => i.id));
     setLaserDlg(null);
   }
-  /** Print & Cut: turn and move the whole design so the marks sit where the laser found them */
-  function applyPrintCut(fit: { angle: number; dx: number; dy: number; scale: number }, d1: Pt) {
-    const all = new Set(items.filter((i) => !i.locked).map((i) => i.id));
-    setItems((a) => moveItems(rotateItems(a, all, fit.angle, d1), all, fit.dx, fit.dy));
-    setLaserDlg(null);
-    g.push(t('pc.applied', { a: fit.angle.toFixed(2), dx: fit.dx.toFixed(2), dy: fit.dy.toFixed(2) }));
+  // ---------- Print & Cut: align the design to a printed sheet ----------
+  const [align, setAlign] = useState<{ rec: (Pt | null)[]; current: number; done?: boolean; busy?: boolean } | null>(null);
+  /** Objects chosen by hand as marks (designs without registration crosses) */
+  const [alignIds, setAlignIds] = useState<string[] | null>(null);
+  const [lastMarks, setLastMarks] = useStored<LastMarks | null>('alignLast', null);
+  const alignOpen = !!align;
+  const found = useMemo(() => {
+    if (!alignOpen) return { marks: [] };
+    return alignIds ? { marks: marksFromObjects(items.filter((i) => alignIds.includes(i.id))) } : findMarks(items, layers);
+  }, [alignOpen, alignIds, items, layers]);
+  const NO_ALIGN = { rec: [null, null, null], current: 0 };
+  function openAlign() {
+    setAlign(NO_ALIGN);
+    setAlignIds(null);
+    setTopTab('align');
+    setBottomTab('move');
+  }
+  function closeAlign() {
+    setAlign(null);
+    setTopTab('layers');
+    if (beamOn) beam(false);
+  }
+  // Another sheet, another machine zero or a lost connection: what was recorded is no longer true
+  const markKey = found.marks.map((m) => `${m.at.x.toFixed(2)},${m.at.y.toFixed(2)}`).join('|');
+  useEffect(() => {
+    setAlign((a) => (a && !a.done ? NO_ALIGN : a));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markKey, g.connected, g.boots, g.wco.current.x, g.wco.current.y]);
+  const alignRec = align ? align.rec.slice(0, found.marks.length) : [];
+  const alignFull = !!align && !align.done && found.marks.length >= 2 && alignRec.every(Boolean);
+  /** The design bent onto the print, and where the laser would move then */
+  const aligned = useMemo(() => {
+    if (!alignFull) return null;
+    const design = found.marks.map((m) => m.at);
+    const laser = alignRec as Pt[];
+    const m = fitMarks(design, laser);
+    if (!m) return null;
+    const info = fitInfo(m, design, laser);
+    const its = transformDesign(items, m);
+    // The marks themselves are not cut
+    const off = !alignIds && 'layerId' in found && found.layerId && onlyCrosses(items, found.layerId) ? found.layerId : null;
+    const lays = off ? layers.map((l) => (l.id === off ? { ...l, enabled: false } : l)) : layers;
+    const run = activeItems(its, lays);
+    let area: Bounds | null = null;
+    if (run.length && !info.bad) {
+      try {
+        area = generateJob(its, lays, machine, { originMode: 'absolute', anchor: 'bl', currentPos: { x: 0, y: 0 }, finish: 'zero', optimize }).motion;
+      } catch {
+        area = itemsBounds(run);
+      }
+    }
+    return { info, items: its, layers: lays, area, outside: !!area && !insideBed(area, machine) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alignFull, align?.rec, found, items, layers, machine]);
+  const headRef = useRef({ pos: g.status.wpos, connected: g.connected });
+  headRef.current = { pos: g.status.wpos, connected: g.connected };
+  const [beamOn, setBeamOn] = useState(false);
+  useEffect(() => window.laser?.onFire?.(({ on }) => setBeamOn(on)), []);
+  const beam = (on: boolean) =>
+    window.laser.fire(on, Math.round((machine.sMax * (machine.firePower ?? 3)) / 100), clampFireMax(machine.fireMaxS ?? 60)).catch((e: Error) => g.push(`⚠ ${errorText(e)}`));
+  /** Move to where mark `i` should be and switch the positioning beam on there */
+  async function goMark(i: number, rec = alignRec) {
+    if (!canMove) return;
+    setAlign((a) => a && { ...a, current: i });
+    const to = guessMark(i, found.marks.map((m) => m.at), rec, lastMarks);
+    // A guess can fall just outside the bed: go to the edge, the user steps from there
+    const x = Math.min(machine.bedW, Math.max(0, to.x));
+    const y = Math.min(machine.bedH, Math.max(0, to.y));
+    await g.send(['M5 S0', `G90 G0 X${x.toFixed(3)} Y${y.toFixed(3)}`]);
+    // A rapid move (G0) switches the beam off in laser mode: Fire comes after it
+    await beam(true);
+  }
+  async function recordMark() {
+    if (!align || align.busy || !canMove) return;
+    const i = align.current;
+    setAlign({ ...align, busy: true });
+    let at: Pt | null = null;
+    try {
+      // The last step may still be moving: read the position once the head has stopped
+      const st = await window.laser.waitIdle();
+      await new Promise((r) => setTimeout(r, 80));
+      if (st.startsWith('Idle') && headRef.current.connected) at = { ...headRef.current.pos };
+    } catch (e) {
+      g.push(`⚠ ${errorText(e)}`);
+    }
+    if (!at) return setAlign((a) => a && { ...a, busy: false });
+    const rec = align.rec.map((q, k) => (k === i ? at : q));
+    const next = found.marks.findIndex((_, k) => !rec[k]);
+    setAlign((a) => a && { ...a, rec, current: next < 0 ? i : next, busy: false });
+    if (next >= 0) return goMark(next, rec.slice(0, found.marks.length));
+    beam(false);
+    setLastMarks({ design: found.marks.map((m) => m.at), laser: rec.slice(0, found.marks.length) as Pt[] });
+  }
+  function applyAlign() {
+    if (!aligned?.area || aligned.info.bad || aligned.outside) return;
+    const { items: its, layers: lays, info } = aligned;
+    setAlign({ ...NO_ALIGN, done: true });
+    hist.commit(() => ({ items: its, layers: lays }));
+    // The design now lies where the print is: any other start position would move it away again
+    setOriginMode('absolute');
+    g.push(t('pc.applied', { a: info.angle.toFixed(2), x: ((info.scaleX - 1) * 100).toFixed(2), y: ((info.scaleY - 1) * 100).toFixed(2), k: info.skew.toFixed(2) }));
   }
   // ---------- Updates: checked on start (if allowed) and from Help; downloaded and installed on request ----------
   const [upd, setUpd] = useState<UpdateState | null>(null);
@@ -2163,7 +2259,12 @@ export function App() {
     if (!lines.length || !canMove) return;
     g.send(lines);
   }
-  const jog = (dx: number, dy: number) => g.send(`$J=G91 G21 X${(dx * jogStep).toFixed(3)} Y${(dy * jogStep).toFixed(3)} F${jogFeed}`);
+  const jog = (dx: number, dy: number) => {
+    // While aligning, the marks lie near the edge: a big step must not run into the frame
+    const p = g.status.wpos;
+    if (align && ((dx > 0 && p.x + dx * jogStep > machine.bedW) || (dy > 0 && p.y + dy * jogStep > machine.bedH))) return g.push(t('jog.atEdge'));
+    g.send(`$J=G91 G21 X${(dx * jogStep).toFixed(3)} Y${(dy * jogStep).toFixed(3)} F${jogFeed}`);
+  };
   /** Held jog button: move towards the bed edge; releasing the button cancels the jog (0x85) */
   function jogHold(dx: number, dy: number) {
     if (!canMove) return;
@@ -2379,7 +2480,7 @@ export function App() {
         },
         { sep: true },
         { label: t('cf.title'), action: () => setLaserDlg('center') },
-        { label: t('pc.title'), action: () => setLaserDlg('printcut') },
+        { label: t('pc.title'), action: openAlign },
       ],
     },
     {
@@ -2706,6 +2807,40 @@ export function App() {
               active={topTab}
               onActive={setTopTab}
               tabs={[
+                ...(align
+                  ? [
+                      {
+                        id: 'align',
+                        label: `⌖ ${t('pc.tab')}`,
+                        content: (
+                          <AlignPanel
+                            marks={found.marks}
+                            tooMany={'tooMany' in found && !!found.tooMany}
+                            canUseSelection={selItems.length === 2 || selItems.length === 3}
+                            useSelection={() => setAlignIds(selItems.map((i) => i.id))}
+                            rec={alignRec}
+                            current={Math.min(align.current, Math.max(0, found.marks.length - 1))}
+                            canMove={canMove}
+                            busy={!!align.busy}
+                            goMark={goMark}
+                            beamOn={beamOn}
+                            beam={beam}
+                            record={recordMark}
+                            restart={() => (setAlignIds(null), setAlign(NO_ALIGN))}
+                            info={aligned?.info ?? null}
+                            noFit={alignFull && !aligned}
+                            area={aligned?.area ?? null}
+                            outside={!!aligned?.outside}
+                            machine={machine}
+                            setReach={(r) => setMachine({ ...machine, ...r })}
+                            apply={applyAlign}
+                            done={!!align.done}
+                            close={closeAlign}
+                          />
+                        ),
+                      },
+                    ]
+                  : []),
                 {
                   id: 'layers',
                   label: t('side.layers'),
@@ -2803,6 +2938,11 @@ export function App() {
                   label: t('side.move'),
                   content: (
                     <>
+                    {!align && (
+                      <div className="panel">
+                        <button onClick={openAlign}>⌖ {t('pc.title')}</button>
+                      </div>
+                    )}
                     <JogPanel
                       g={g}
                       jog={jog}
@@ -2894,15 +3034,6 @@ export function App() {
           laserPos={g.connected ? g.status.wpos : null}
           goTo={(p) => goTo(+p.x.toFixed(2), +p.y.toFixed(2))}
           setOrigin={(p) => (setUserOrigin({ x: +p.x.toFixed(2), y: +p.y.toFixed(2) }), setOriginMode('user'), g.push(t('cf.originSet', { x: p.x.toFixed(2), y: p.y.toFixed(2) })))}
-          onClose={() => setLaserDlg(null)}
-        />
-      )}
-      {laserDlg === 'printcut' && (
-        <PrintCutDialog
-          marks={selItems.length === 2 ? [itemCenter(selItems[0]), itemCenter(selItems[1])] : null}
-          laserPos={g.connected ? g.status.wpos : null}
-          goTo={(p) => goTo(+p.x.toFixed(2), +p.y.toFixed(2))}
-          apply={applyPrintCut}
           onClose={() => setLaserDlg(null)}
         />
       )}

@@ -18,15 +18,17 @@ Frame before every rotary job and check that the head does not hit the handle of
 
 For round objects: **Laser → Find centre (3 points)…**. Move the laser (with the positioning beam) to three points on the edge of the object and click **Laser position** for each. The app works out the centre and diameter. Then **Move laser to centre** or **Use as job origin**.
 
-## Print & Cut (2 marks)
+## Print & Cut (align to a printed sheet)
 
-For a printed sheet that needs cutting out, with two registration marks (for example small crosses):
+For a printed sheet that needs cutting out, with registration crosses in the corners of the design. Open **Laser → Print & Cut: align to print…**: the steps appear in the side column, with the jog buttons below.
 
-1. In the design, select the two mark objects and open **Laser → Print & Cut (2 marks)…**
-2. For each mark, move the laser exactly onto the printed mark and click **Record**.
-3. The app shows how much the print is turned, shifted and scaled. **Apply** moves the design onto the print.
+1. Fix the board. The crosses of the design are found by themselves (a layer of the colour `#ff00ff`, or a layer with 3 or 4 crosses). Other marks: select the 2 or 3 objects and click **Use the selected objects as marks**.
+2. Click **Go** at the first cross. The laser moves near it and the low-power beam comes on. Step the dot onto the centre of the printed cross and click **Record**. The laser then goes to the next cross by itself.
+3. When all are recorded, the app shows how much the print is turned, stretched and out of square, and the area the laser will use. **Fit design to print** bends the whole design onto the print; the crosses are not cut.
 
-If the marks are more than 1 % further apart or closer than in the design, check that the printer printed at 100 %.
+Three crosses correct a print or a machine that is slightly stretched or out of square; two only turn and move the design. On the next sheet with the same crosses the laser starts where they were on the last one.
+
+**Reach** is how far the head really travels before it touches the frame. If the job goes past it, the app says how far to move the board and does not align until it fits.
 
 ## Move to a click and saved positions
 

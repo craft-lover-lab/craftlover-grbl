@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { MachineProfile, Pt } from '../core/types';
-import { circleFrom3, DEFAULT_INTERVAL_TEST, intervalValues, rotaryOf, rotaryScale, rotaryTestLines, twoPointFit, type IntervalTestOptions, type RotarySettings } from '../core/laserTools';
+import { circleFrom3, DEFAULT_INTERVAL_TEST, intervalValues, rotaryOf, rotaryScale, rotaryTestLines, type IntervalTestOptions, type RotarySettings } from '../core/laserTools';
 import { t } from '../i18n';
 import { NumField } from './DesignBars';
 import { Dialog } from './ToolDialogs';
@@ -88,60 +88,6 @@ export function CenterFinderDialog({ laserPos, goTo, setOrigin, onClose }: { las
           <span className="spacer" />
           <button className="go" onClick={onClose}>
             {t('common.close')}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---------- Print & Cut ----------
-export function PrintCutDialog({
-  marks,
-  laserPos,
-  goTo,
-  apply,
-  onClose,
-}: {
-  /** Centres of the two selected mark objects (design coordinates) */
-  marks: [Pt, Pt] | null;
-  laserPos: Pt | null;
-  goTo: (p: Pt) => void;
-  apply: (fit: { angle: number; dx: number; dy: number; scale: number }, d1: Pt) => void;
-  onClose: () => void;
-}) {
-  const [l, setL] = useState<(Pt | null)[]>([null, null]);
-  const fit = marks && l[0] && l[1] ? twoPointFit(marks[0], marks[1], l[0], l[1]) : null;
-  const rec = (i: number) => laserPos && setL((a) => a.map((q, k) => (k === i ? { x: +laserPos.x.toFixed(2), y: +laserPos.y.toFixed(2) } : q)));
-  return (
-    <div className="modal-bg" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>⌖ {title(t('pc.title'))}</h3>
-        <p className="muted small pre-wrap">{t('pc.help')}</p>
-        {!marks ? (
-          <p className="warn-text">{t('pc.needMarks')}</p>
-        ) : (
-          [0, 1].map((i) => (
-            <div key={i} className="row wrap cf-row">
-              <b>{t('pc.mark', { n: i + 1 })}</b>
-              <span className="muted">{t('pc.design', { x: marks[i].x.toFixed(2), y: marks[i].y.toFixed(2) })}</span>
-              <button disabled={!laserPos} onClick={() => goTo(marks[i])} title={t('pc.gotoTip')}>
-                ➜
-              </button>
-              <button disabled={!laserPos} onClick={() => rec(i)}>
-                ⌖ {t('pc.record')}
-              </button>
-              <span>{l[i] ? t('pc.laser', { x: l[i]!.x.toFixed(2), y: l[i]!.y.toFixed(2) }) : '—'}</span>
-            </div>
-          ))
-        )}
-        {fit && <div className="cf-result">{t('pc.result', { a: fit.angle.toFixed(2), dx: fit.dx.toFixed(2), dy: fit.dy.toFixed(2), s: ((fit.scale - 1) * 100).toFixed(2) })}</div>}
-        {fit && Math.abs(fit.scale - 1) > 0.01 && <p className="warn-text">{t('pc.scaleWarn')}</p>}
-        <div className="row">
-          <span className="spacer" />
-          <button onClick={onClose}>{t('common.cancel')}</button>
-          <button className="go" disabled={!fit} onClick={() => fit && marks && apply(fit, marks[0])}>
-            {t('pc.apply')}
           </button>
         </div>
       </div>

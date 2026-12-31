@@ -18,15 +18,17 @@ Chạy khung trước mỗi job rotary và kiểm tra đầu laser không vướ
 
 Cho vật tròn: **Laser → Tìm tâm (3 điểm)…**. Đưa laser (bật tia định vị) tới ba điểm trên mép vật và bấm **Vị trí laser** ở mỗi điểm. App tính ra tâm và đường kính. Sau đó **Đưa laser tới tâm** hoặc **Dùng làm gốc job**.
 
-## Print & Cut (2 điểm)
+## Print & Cut (canh theo tấm đã in)
 
-Cho tấm đã in sẵn cần cắt theo hình in, có hai dấu canh (ví dụ dấu cộng nhỏ):
+Dành cho tấm đã in cần cắt, có dấu cộng định vị ở các góc bản thiết kế. Mở **Laser → Print & Cut: canh theo bản in…**: các bước hiện ở cột bên, nút di chuyển nằm ngay bên dưới.
 
-1. Trong bản thiết kế, chọn hai hình dấu canh rồi mở **Laser → Print & Cut (2 điểm)…**
-2. Với mỗi dấu, đưa laser đúng lên dấu đã in và bấm **Ghi**.
-3. App cho biết bản in bị xoay, lệch và co giãn bao nhiêu. **Áp dụng** dời bản thiết kế khớp lên bản in.
+1. Cố định ván. Tool tự tìm các dấu cộng (lớp màu `#ff00ff`, hoặc lớp có 3 hay 4 dấu cộng). Dấu kiểu khác: chọn 2 hoặc 3 đối tượng rồi bấm **Dùng các đối tượng đang chọn làm dấu**.
+2. Bấm **Tới** ở dấu đầu tiên. Laser chạy tới gần dấu và bật tia công suất thấp. Nhích chấm vào đúng tâm dấu đã in rồi bấm **Ghi**. Laser tự chạy sang dấu kế tiếp.
+3. Ghi đủ các dấu, tool cho biết bản in xoay, giãn và lệch vuông góc bao nhiêu, cùng vùng laser sẽ chạy. **Nắn thiết kế theo bản in** nắn cả bản vẽ khớp với bản in; các dấu cộng không bị cắt.
 
-Nếu khoảng cách giữa hai dấu lệch hơn 1 % so với thiết kế, hãy kiểm tra máy in đã in đúng 100 % chưa.
+Ba dấu sửa được cả bản in hoặc máy bị giãn, lệch vuông góc nhẹ; hai dấu chỉ xoay và dời. Tấm sau có cùng bộ dấu thì laser bắt đầu từ vị trí dấu của tấm trước.
+
+**Tầm với** là quãng đầu laser thực sự đi được trước khi chạm khung. Nếu bài cắt vượt quá, tool báo cần dời ván bao nhiêu và không cho nắn tới khi vừa.
 
 ## Đưa laser tới điểm nhấp và vị trí đã lưu
 
